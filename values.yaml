@@ -97,3 +97,23 @@ onepagePub:
   invite_code: null
   block_list: null
   origin: "https://localhost"
+
+databaseBackup:
+  enabled: false
+  schedule: "0 3 * * *"
+  timeZone: "Etc/UTC"
+  s3:
+    endpoint: ""
+    region: "us-east-1"
+    bucket: ""
+    prefix: "database"
+    existingSecret: ""
+  snapshotImage:
+    repository: python
+    tag: "3.14.10-alpine3.24"
+    pullPolicy: IfNotPresent
+  uploadImage:
+    repository: amazon/aws-cli
+    tag: "2.42.7"
+    pullPolicy: IfNotPresent
+  resources: {}

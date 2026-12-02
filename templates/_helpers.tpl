@@ -60,3 +60,32 @@ Create the name of the service account to use
 {{- default "default" .Values.serviceAccount.name }}
 {{- end }}
 {{- end }}
+
+{{- define "chart.databaseBackupName" -}}
+{{- printf "%s-db-backup" (include "chart.fullname" . | trunc 42 | trimSuffix "-") -}}
+{{- end -}}
+
+{{- define "chart.databaseBackup.validate" -}}
+{{- if not .Values.persistence.enabled -}}
+{{- fail "databaseBackup requires persistence.enabled=true" -}}
+{{- end -}}
+{{- $database := .Values.onepagePub.database -}}
+{{- if not (kindIs "string" $database) -}}
+{{- fail "databaseBackup requires onepagePub.database to be a file path under /data" -}}
+{{- end -}}
+{{- if not (hasPrefix "/data/" (clean $database)) -}}
+{{- fail "databaseBackup requires onepagePub.database to be a file path under /data" -}}
+{{- end -}}
+{{- range $setting := list "schedule" "timeZone" -}}
+{{- $value := index $.Values.databaseBackup $setting -}}
+{{- if or (not (kindIs "string" $value)) (empty (trim $value)) -}}
+{{- fail (printf "databaseBackup.%s is required when backups are enabled" $setting) -}}
+{{- end -}}
+{{- end -}}
+{{- range $setting := list "endpoint" "region" "bucket" "existingSecret" -}}
+{{- $value := index $.Values.databaseBackup.s3 $setting -}}
+{{- if or (not (kindIs "string" $value)) (empty (trim $value)) -}}
+{{- fail (printf "databaseBackup.s3.%s is required when backups are enabled" $setting) -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}

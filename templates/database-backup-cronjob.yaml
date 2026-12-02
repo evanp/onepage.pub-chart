@@ -1,0 +1,133 @@
+{{- if .Values.databaseBackup.enabled }}
+{{- include "chart.databaseBackup.validate" . }}
+{{- $backup := .Values.databaseBackup }}
+{{- $prefix := trimAll "/" $backup.s3.prefix }}
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: {{ include "chart.databaseBackupName" . }}
+  labels:
+    {{- include "chart.labels" . | nindent 4 }}
+    app.kubernetes.io/component: database-backup
+spec:
+  schedule: {{ $backup.schedule | quote }}
+  timeZone: {{ $backup.timeZone | quote }}
+  concurrencyPolicy: Forbid
+  startingDeadlineSeconds: 3600
+  successfulJobsHistoryLimit: 1
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    spec:
+      activeDeadlineSeconds: 1800
+      backoffLimit: 1
+      template:
+        metadata:
+          labels:
+            app.kubernetes.io/name: {{ include "chart.databaseBackupName" . }}
+            app.kubernetes.io/instance: {{ .Release.Name }}
+            app.kubernetes.io/component: database-backup
+        spec:
+          automountServiceAccountToken: false
+          serviceAccountName: {{ include "chart.serviceAccountName" . }}
+          restartPolicy: Never
+          {{- with .Values.imagePullSecrets }}
+          imagePullSecrets:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+          securityContext:
+            {{- toYaml .Values.podSecurityContext | nindent 12 }}
+          affinity:
+            podAffinity:
+              requiredDuringSchedulingIgnoredDuringExecution:
+                - labelSelector:
+                    matchLabels:
+                      {{- include "chart.selectorLabels" . | nindent 22 }}
+                      app.kubernetes.io/component: server
+                  topologyKey: kubernetes.io/hostname
+          {{- with .Values.nodeSelector }}
+          nodeSelector:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+          {{- with .Values.tolerations }}
+          tolerations:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+          initContainers:
+            - name: snapshot
+              image: {{ printf "%s:%s" $backup.snapshotImage.repository $backup.snapshotImage.tag | quote }}
+              imagePullPolicy: {{ $backup.snapshotImage.pullPolicy }}
+              securityContext:
+                {{- toYaml .Values.securityContext | nindent 16 }}
+              command: ["python3"]
+              args:
+                - /scripts/database-backup.py
+                - {{ clean .Values.onepagePub.database | quote }}
+                - /backup
+              resources:
+                {{- toYaml $backup.resources | nindent 16 }}
+              volumeMounts:
+                - name: database
+                  mountPath: /data
+                - name: backup
+                  mountPath: /backup
+                - name: script
+                  mountPath: /scripts
+                  readOnly: true
+          containers:
+            - name: upload
+              image: {{ printf "%s:%s" $backup.uploadImage.repository $backup.uploadImage.tag | quote }}
+              imagePullPolicy: {{ $backup.uploadImage.pullPolicy }}
+              securityContext:
+                {{- toYaml .Values.securityContext | nindent 16 }}
+              command: ["aws"]
+              args:
+                - --endpoint-url
+                - {{ $backup.s3.endpoint | quote }}
+                - --region
+                - {{ $backup.s3.region | quote }}
+                - s3
+                - cp
+                - /backup/
+                {{- if $prefix }}
+                - {{ printf "s3://%s/%s/" $backup.s3.bucket $prefix | quote }}
+                {{- else }}
+                - {{ printf "s3://%s/" $backup.s3.bucket | quote }}
+                {{- end }}
+                - --recursive
+                - --exclude
+                - "*"
+                - --include
+                - "*.sqlite3"
+                - --only-show-errors
+                - --no-progress
+              env:
+                - name: AWS_ACCESS_KEY_ID
+                  valueFrom:
+                    secretKeyRef:
+                      name: {{ $backup.s3.existingSecret | quote }}
+                      key: AWS_ACCESS_KEY_ID
+                - name: AWS_SECRET_ACCESS_KEY
+                  valueFrom:
+                    secretKeyRef:
+                      name: {{ $backup.s3.existingSecret | quote }}
+                      key: AWS_SECRET_ACCESS_KEY
+                - name: AWS_EC2_METADATA_DISABLED
+                  value: "true"
+                - name: AWS_REQUEST_CHECKSUM_CALCULATION
+                  value: when_required
+              resources:
+                {{- toYaml $backup.resources | nindent 16 }}
+              volumeMounts:
+                - name: backup
+                  mountPath: /backup
+                  readOnly: true
+          volumes:
+            - name: database
+              persistentVolumeClaim:
+                claimName: {{ .Release.Name }}-pvc
+            - name: backup
+              emptyDir: {}
+            - name: script
+              configMap:
+                name: {{ include "chart.databaseBackupName" . }}
+{{- end }}

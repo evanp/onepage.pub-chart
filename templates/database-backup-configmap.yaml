@@ -1,0 +1,13 @@
+{{- if .Values.databaseBackup.enabled }}
+{{- include "chart.databaseBackup.validate" . }}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "chart.databaseBackupName" . }}
+  labels:
+    {{- include "chart.labels" . | nindent 4 }}
+    app.kubernetes.io/component: database-backup
+data:
+  database-backup.py: |
+    {{- required "files/database-backup.py is required" (.Files.Get "files/database-backup.py") | nindent 4 }}
+{{- end }}
