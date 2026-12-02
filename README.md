@@ -31,14 +31,14 @@ endpoint selects the datacenter; `us-east-1` is the client region setting.
 The bucket must already exist and should be private. Set retention through the
 bucket's lifecycle rules; the backup job does not delete previous backups.
 
-Each run uses SQLite's online backup API to create a consistent snapshot while
-the application runs, including committed data in its write-ahead log. The
-snapshot is checked with `PRAGMA integrity_check` before the uploader starts.
-Files have UTC timestamps and unique IDs, for example
-`opp/database/20261202T030000Z-0123456789abcdef0123456789abcdef.sqlite3`.
-Failed snapshots are not uploaded, and incomplete local snapshots are removed
-when the script can handle the failure; the pod's temporary storage is discarded
-when the pod is removed.
+Each run uses the `sqlite3` CLI's `.backup` command to create a consistent
+snapshot while the application runs, including committed data in its write-ahead
+log. The snapshot is checked with `PRAGMA integrity_check` before the uploader
+starts.
+Files have UTC timestamps and the backup pod's unique ID, for example
+`opp/database/20261202T030000Z-01234567-89ab-cdef-0123-456789abcdef.sqlite3`.
+Failed snapshots are not uploaded. Temporary files are discarded when the pod
+is removed.
 
 The CronJob prevents overlapping scheduled runs. Each Job has a 30-minute
 deadline and one retry. It retains one successful and three failed Jobs.
@@ -47,7 +47,8 @@ Its pod is scheduled on the application's node so both can access the
 container. The uploader receives only the snapshot directory and S3 credentials.
 The job does not back up uploaded files.
 
-The snapshot and uploader use the official Python Alpine and AWS CLI images.
+The snapshot uses the Alpine-based `keinos/sqlite3` image; the uploader uses the
+official AWS CLI image.
 Override `databaseBackup.snapshotImage` and `databaseBackup.uploadImage` to select
 other compatible versions or registries. `databaseBackup.resources` applies to
 both containers. The uploader calculates request checksums only when required,
@@ -80,14 +81,16 @@ Use your release's namespace and generated CronJob name. A custom release name,
 
 ## Development
 
-Install [uv](https://docs.astral.sh/uv/) and Helm, then run:
+With Helm installed, run:
 
 ```sh
-uv sync --locked
-uv run black --check files tests
 helm lint .
-uv run pytest
+helm template backup-check . \
+  --set databaseBackup.enabled=true \
+  --set databaseBackup.s3.endpoint=https://objectstorage.example \
+  --set databaseBackup.s3.bucket=database-backups-example \
+  --set databaseBackup.s3.existingSecret=backup-credentials \
+  > /dev/null
 ```
 
-The tests use temporary SQLite databases, including live WAL databases, and render
-the chart locally. They do not contact Kubernetes or S3.
+CI runs these same checks. They do not contact Kubernetes or S3.

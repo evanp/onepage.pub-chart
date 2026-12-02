@@ -109,8 +109,8 @@ databaseBackup:
     prefix: "database"
     existingSecret: ""
   snapshotImage:
-    repository: python
-    tag: "3.14.10-alpine3.24"
+    repository: keinos/sqlite3
+    tag: "3.53.4"
     pullPolicy: IfNotPresent
   uploadImage:
     repository: amazon/aws-cli

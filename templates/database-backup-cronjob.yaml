@@ -58,11 +58,23 @@ spec:
               imagePullPolicy: {{ $backup.snapshotImage.pullPolicy }}
               securityContext:
                 {{- toYaml .Values.securityContext | nindent 16 }}
-              command: ["python3"]
+              command: ["/bin/sh", "-euc"]
               args:
-                - /scripts/database-backup.py
-                - {{ clean .Values.onepagePub.database | quote }}
-                - /backup
+                - |
+                  umask 077
+                  snapshot="/backup/$(date -u +%Y%m%dT%H%M%SZ)-${POD_UID}.sqlite3"
+                  trap 'rm -f "$snapshot"' EXIT
+                  sqlite3 -batch -bail -readonly -cmd '.timeout 30000' "$DATABASE_PATH" ".backup '$snapshot'"
+                  [ "$(sqlite3 -batch -bail -readonly "$snapshot" 'PRAGMA integrity_check;')" = ok ]
+                  trap - EXIT
+                  printf 'Created database backup: %s\n' "$snapshot"
+              env:
+                - name: DATABASE_PATH
+                  value: {{ clean .Values.onepagePub.database | quote }}
+                - name: POD_UID
+                  valueFrom:
+                    fieldRef:
+                      fieldPath: metadata.uid
               resources:
                 {{- toYaml $backup.resources | nindent 16 }}
               volumeMounts:
@@ -70,9 +82,6 @@ spec:
                   mountPath: /data
                 - name: backup
                   mountPath: /backup
-                - name: script
-                  mountPath: /scripts
-                  readOnly: true
           containers:
             - name: upload
               image: {{ printf "%s:%s" $backup.uploadImage.repository $backup.uploadImage.tag | quote }}
@@ -127,7 +136,4 @@ spec:
                 claimName: {{ .Release.Name }}-pvc
             - name: backup
               emptyDir: {}
-            - name: script
-              configMap:
-                name: {{ include "chart.databaseBackupName" . }}
 {{- end }}
